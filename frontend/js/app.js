@@ -351,19 +351,15 @@ function updateTotal() {
 function clearCart() {
     if (cart.length === 0) return;
 
-    if (confirm('Opravdu chcete vymazat všechny položky z košíku?')) {
-        cart = [];
-        renderCart();
-        showNotification('Košík byl vyprázdněn', 'info');
-    }
+    // Bez potvrzovacího okna - obsluha si to nepřeje (zdržuje)
+    cart = [];
+    renderCart();
+    showNotification('Košík byl vyprázdněn', 'info');
 }
 
 // Přepnutí mezi prodejem a stornem
 function toggleStornoMode() {
-    if (cart.length > 0 && !confirm('Přepnutím režimu se vyprázdní košík. Pokračovat?')) {
-        return;
-    }
-
+    // Přepnutí vyprázdní košík - bez potvrzovacího okna
     stornoMode = !stornoMode;
     cart = [];
 
@@ -386,13 +382,6 @@ async function saveOrder() {
     if (cart.length === 0) {
         showNotification('Košík je prázdný', 'error');
         return;
-    }
-
-    if (stornoMode) {
-        const summary = cart.map(item => `${item.quantity}× ${item.name}`).join('\n');
-        if (!confirm(`Opravdu stornovat tyto položky z dnešního dne?\n\n${summary}`)) {
-            return;
-        }
     }
 
     const total = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);

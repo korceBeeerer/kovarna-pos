@@ -33,7 +33,7 @@ cd tests/e2e && npm install && npm test                      # frontend v Edge (
 
 - `backend/server.py` – tenká Flask vrstva: REST endpointy (seznam v README) + catch-all route, která servíruje `frontend/` jako statické soubory. Veškerá logika je v `excel_handler.py`.
 - `backend/excel_handler.py` – všechna práce s Excelem, konfigurací, archivem a zálohami.
-- `frontend/` – vanilla HTML/CSS/JS bez build kroku. `app.js` drží stav (`products`, `cart`, `stornoMode`) v globálních proměnných, volá API na `window.location.origin`. Když API selže, zobrazí natvrdo zadané výchozí produkty.
+- `frontend/` – vanilla HTML/CSS/JS bez build kroku. **Žádná potvrzovací okna (`confirm()`)** – obsluha je výslovně nechce (storno, Vymazat vše i přepnutí režimu proběhnou hned); e2e test hlídá, že se žádný dialog neobjeví. `app.js` drží stav (`products`, `cart`, `stornoMode`) v globálních proměnných, volá API na `window.location.origin`. Když API selže, zobrazí natvrdo zadané výchozí produkty.
 
 ### Struktura Excelu (konstanty v `excel_handler.py`)
 

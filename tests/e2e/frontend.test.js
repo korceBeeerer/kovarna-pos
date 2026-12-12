@@ -73,7 +73,9 @@ async function main() {
     const jsErrors = [];
     page.on('pageerror', e => jsErrors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') jsErrors.push(m.text()); });
-    page.on('dialog', d => d.accept()); // potvrzovací dialogy (storno, přepnutí režimu)
+    // Pokladna nesmí zobrazovat potvrzovací okna (přání obsluhy) - každé se zaznamená jako chyba
+    const dialogs = [];
+    page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
 
     try {
         await page.goto(URL);
@@ -138,9 +140,21 @@ async function main() {
             const msg = await waitNotification(page, 'Chyba při ukládání');
             assert(msg.includes('600'), msg);
             assert((await cartLines(page)).length === 1, 'košík se po chybě vyprázdnil');
-            await page.click('#stornoModeBtn'); // zpět na prodej (potvrdí vyprázdnění)
+            await page.click('#stornoModeBtn'); // zpět na prodej - vyprázdní košík bez ptaní
             assert((await page.textContent('#cartTitle')) === 'Košík', 'nevrátilo se na prodej');
             assert((await cartLines(page)).length === 0, 'košík po přepnutí není prázdný');
+        });
+
+        await test('Vymazat vše vyprázdní košík', async () => {
+            await card(page, 'Prsten', 75).click();
+            await card(page, 'Náramek', 500).click();
+            await page.click('#clearBtn');
+            await waitNotification(page, 'Košík byl vyprázdněn');
+            assert((await cartLines(page)).length === 0, 'košík není prázdný');
+        });
+
+        await test('žádná potvrzovací okna', async () => {
+            assert(dialogs.length === 0, `zobrazila se okna: ${dialogs.join(' | ')}`);
         });
 
         await test('nový produkt v Excelu se objeví po obnovení, zakázka ne, košík zůstane správně', async () => {

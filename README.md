@@ -184,7 +184,7 @@ Data se automaticky zapíší do Excelu:
 Když je potřeba vrátit už uloženou objednávku nebo opravit překlep:
 1. Klikněte na **Storno** pod produkty. Košík zčervená a přepne se do režimu storna
 2. Naklikejte produkty, které se mají odečíst (stejně jako při prodeji, včetně **+ Přidat zakázku** pro zakázkové položky)
-3. Klikněte na **Stornovat položky** a potvrďte
+3. Klikněte na **Stornovat položky** (provede se hned, bez dalšího potvrzování)
 4. Množství se odečte ze sloupce **Kusy** v dnešním dni
 5. Tlačítkem **Zpět na prodej** se vrátíte do běžného režimu
 
