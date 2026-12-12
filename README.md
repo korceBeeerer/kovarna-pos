@@ -23,14 +23,11 @@ Tabletová aplikace pro evidenci objednávek v kovárně. Zaměstnanec nakliká 
 
 Váš Excel soubor musí mít strukturu, kde:
 - List **"Tržby"** obsahuje data
-- Každý den má **50 řádků** (blok produktů)
-- **Den 1** začíná na řádku 1, **Den 2** na řádku 51, **Den 3** na řádku 101, atd.
-- **DŮLEŽITÉ:** Každý měsíc má jiný počet dní, proto musíte připravit Excel s odpovídajícím počtem bloků:
-  - **Leden** (31 dní): 31 bloků = 1550 řádků
-  - **Únor** (28/29 dní): 28/29 bloků = 1400/1450 řádků
-  - **Březen** (31 dní): 31 bloků = 1550 řádků
-  - **Duben** (30 dní): 30 bloků = 1500 řádků
-  - atd.
+- Dny jdou pod sebou. Každý den **začíná hlavičkou „Produkt“ ve sloupci B** a **končí řádkem „Celkem“ ve sloupci A**
+- Den 1 je první hlavička shora, den 2 druhá atd. Pokud je ve sloupci A hlavičky číslo dne, musí sedět s pořadím
+- Každý den může mít **jiný počet produktů (řádků)** – na přesné výšce bloku nezáleží
+- **DŮLEŽITÉ:** Excel musí mít aspoň tolik dní, kolik má měsíc (leden 31, únor 28/29, duben 30 …)
+- Pro zakázkové produkty nechte v každém dni prázdné řádky nad „Celkem“ – jedna zakázka = jeden prázdný řádek
 
 **Sloupce:**
 - **A**: Číslo
@@ -45,15 +42,16 @@ Váš Excel soubor musí mít strukturu, kde:
 Řádek 2:  | Mince Kl     | 25    | 0    | =D2*C2
 Řádek 3:  | Podkova      | 125   | 0    | =D3*C3
 ...
-Řádek 50: (prázdný nebo celkem)
+Řádek 49: Celkem |      |       |      | =SUM(E2:E48)   <- konec dne 1
 Řádek 51: | Produkt      | Cena  | Kusy | Celk.  <- Den 2
 Řádek 52: | Mince Kl     | 25    | 0    | =D52*C52
 ...
 ```
 
 Když dnes (např. 15. ledna) někdo koupí **2× Mince Kl**, aplikace:
-1. Najde blok pro den 15 (řádek 701 = 1 + 14×50)
-2. Najde řádek s produktem "Mince Kl" v tomto bloku
+1. Najde blok pro den 15 (15. hlavička „Produkt“ v listu)
+2. Najde řádek s produktem "Mince Kl" **se stejnou cenou** v tomto bloku (stejný název může být
+   v Excelu víckrát s různou cenou, např. Náramek 500/600/750 - každý má svůj řádek)
 3. Navýší hodnotu ve sloupci **Kusy** o 2
 
 ## Instalace a spuštění
@@ -149,7 +147,11 @@ V hlavičce aplikace najdete pole **"1 EUR ="**:
 
 ### Produkty z Excelu
 
-- Načtou se automaticky při spuštění ze souboru
+- Načtou se automaticky z **dnešního dne** v Excelu (když v něm je chyba, z 1. dne)
+- Pokladna si seznam obnovuje každých 5 minut, takže produkt přidaný do Excelu uprostřed měsíce
+  (např. od 16. dne) se v ní ten den sám objeví
+- Excel s daty (`data/`) upravujte, když se zrovna neprodává, a po uložení **zavřete Excel**. Nový řádek
+  vkládejte mezi produkty; když ho vložíte přímo nad „Celkem“, aplikace při zápisu zakázky součet sama rozšíří
 - Zobrazují se jako textová okýnka (název + cena v CZK)
 - **Nelze je mazat** (jsou pevná součást Excelu)
 - Kliknutím přidáte 1 ks do košíku
@@ -160,7 +162,9 @@ Pro nestandardní zakázky (např. "Zakázková helma"):
 1. Klikněte na **"+ Přidat zakázku"**
 2. Zadejte název, cenu (Kč) a množství
 3. Položka se přidá **přímo do košíku**
-4. **NEPŘIDÁVÁ** se do seznamu produktů (je to jednorázová zakázka)
+4. **NEPŘIDÁVÁ** se do seznamu produktů (je to jednorázová zakázka). Při uložení se zapíše
+   do volného řádku a ve sloupci A dostane označení **„Zakázka“** – podle něj ji pokladna
+   v seznamu produktů nezobrazí. Označení v Excelu nemažte (jinak se zakázka v pokladně objeví)
 
 ### Vytvoření objednávky
 
@@ -278,7 +282,7 @@ CHYBA: Excel soubor nenalezen
 
 ⚠️ **Nezapomeňte uzavřít Excel** před ukládáním objednávek
 
-⚠️ **Struktura souboru musí zůstat stejná** - 50 řádků na den
+⚠️ **Každý den musí začínat hlavičkou „Produkt“ (sloupec B) a končit řádkem „Celkem“ (sloupec A)**
 
 ⚠️ **Zakázkové produkty** se přidávají přímo do košíku a při uložení objednávky se zapíší do Excelu jako nový řádek v příslušném dni. Zapisují se jen do prázdných řádků nad řádkem „Celkem“. Když v daném dni dojdou, objednávka se neuloží a aplikace ohlásí chybu (přidejte v Excelu prázdné řádky nad „Celkem“)
 

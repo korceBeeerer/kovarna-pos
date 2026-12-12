@@ -5,6 +5,8 @@ const API_URL = window.location.origin;
 let products = [];
 let cart = [];
 let stornoMode = false; // true = položky v košíku se z Excelu odečtou
+let nextCartId = 1; // vlastní id položek v košíku - nezávisí na pořadí produktů v seznamu,
+                    // který se během dne může obnovit (nové položky v Excelu)
 
 // DOM elementy
 const productsGrid = document.getElementById('productsGrid');
@@ -175,6 +177,25 @@ function updateServerStatus(connected) {
     }
 }
 
+// Pravidelné obnovení seznamu produktů (nové položky v Excelu, nový den).
+// Při chybě nic nehlásí a nechá dosavadní seznam.
+async function refreshProducts() {
+    try {
+        const response = await fetch(`${API_URL}/api/products`);
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!data.success || !data.products || data.products.length === 0) return;
+
+        if (JSON.stringify(data.products) !== JSON.stringify(products)) {
+            products = data.products;
+            renderProducts();
+            console.log(`Seznam produktů obnoven (den ${data.day}, ${data.products.length} produktů)`);
+        }
+    } catch (error) {
+        console.warn('Obnovení produktů se nepovedlo:', error);
+    }
+}
+
 // Načtení produktů z Excelu (přes API)
 async function loadProducts() {
     try {
@@ -184,7 +205,7 @@ async function loadProducts() {
             if (data.success && data.products) {
                 products = data.products;
                 renderProducts();
-                console.log(`Načteno ${data.products.length} produktů z Excelu`);
+                console.log(`Načteno ${data.products.length} produktů z Excelu (den ${data.day})`);
             } else {
                 showNotification('Chyba při načítání produktů: ' + (data.error || 'Neznámá chyba'), 'error');
                 loadDefaultProducts();
@@ -231,15 +252,16 @@ function renderProducts() {
     });
 }
 
-// Přidání do košíku
+// Přidání do košíku - stejný produkt = stejný název a cena (v Excelu je
+// stejný název víckrát s různou cenou, id se po obnovení seznamu může změnit)
 function addToCart(product) {
-    const existingItem = cart.find(item => item.id === product.id);
+    const existingItem = cart.find(item => item.name === product.name && item.price === product.price);
 
     if (existingItem) {
         existingItem.quantity++;
     } else {
         cart.push({
-            id: product.id,
+            id: nextCartId++,
             name: product.name,
             price: product.price,
             quantity: 1
@@ -431,7 +453,7 @@ function addCustomOrder(event) {
 
     // Vytvoř speciální položku přímo do košíku
     const customItem = {
-        id: Date.now(),
+        id: nextCartId++,
         name: name,
         price: price,
         quantity: quantity
@@ -517,6 +539,7 @@ function setupEventListeners() {
     // Pravidelná kontrola připojení
     setInterval(checkServerConnection, 30000); // Každých 30 sekund
     setInterval(loadConfig, 5 * 60 * 1000); // Kontrola změny měsíce každých 5 minut
+    setInterval(refreshProducts, 5 * 60 * 1000); // Nové položky v Excelu / nový den (produkty z dnešního dne)
 }
 
 // Globální funkce pro HTML onclick

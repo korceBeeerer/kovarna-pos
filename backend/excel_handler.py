@@ -4,6 +4,7 @@ from datetime import datetime
 import io
 import json
 import os
+import re
 import shutil
 from werkzeug.utils import secure_filename
 
@@ -17,10 +18,9 @@ ARCHIVE_DIR = os.path.join(DATA_DIR, 'archiv')  # Excely z předchozích měsíc
 DEFAULT_EXCEL_FILE = r"C:\Users\martin.korcak\Downloads\Tabulka tržeb.xlsx"
 WORKSHEET_NAME = "Tržby"
 
-# Konstanty pro strukturu Excelu
-ROWS_PER_DAY = 50  # Každý den zabírá 50 řádků
-HEADER_ROW_OFFSET = 0  # Hlavička je na prvním řádku bloku
-PRODUCTS_START_OFFSET = 1  # Produkty začínají na druhém řádku bloku
+# Struktura Excelu: dny jdou v listu za sebou. Každý den začíná hlavičkou
+# 'Produkt' ve sloupci B a končí řádkem 'Celkem' ve sloupci A. Mezi nimi jsou
+# produkty - každý den jich může mít jiný počet (viz find_day_blocks).
 
 # Sloupce
 COL_NUMBER = 1  # A
@@ -28,6 +28,18 @@ COL_PRODUCT = 2  # B
 COL_PRICE = 3  # C
 COL_QUANTITY = 4  # D
 COL_TOTAL = 5  # E
+
+
+def open_workbook(path, read_only=False):
+    """
+    Otevře Excel přes kopii v paměti. openpyxl.load_workbook(cesta) nechává soubor
+    otevřený, dokud ho Python někdy později neuklidí - Windows pak soubor nedovolí
+    přepsat při nahrání nového Excelu a Excel ho může otevřít jen pro čtení.
+    Vždy používat místo openpyxl.load_workbook.
+    """
+    with open(path, 'rb') as f:
+        data = io.BytesIO(f.read())
+    return openpyxl.load_workbook(data, read_only=read_only)
 
 
 def load_config():
@@ -90,23 +102,94 @@ def get_config():
     }
 
 
-def is_day_block(ws, day):
-    """Ověří, že na začátku bloku pro daný den je hlavička ('Produkt' ve sloupci B)."""
-    header = ws.cell(row=get_day_start_row(day), column=COL_PRODUCT).value
-    return isinstance(header, str) and header.strip().lower() == 'produkt'
+def is_header_value(value):
+    """Hlavička denního bloku = text 'Produkt' ve sloupci B."""
+    return isinstance(value, str) and value.strip().lower() == 'produkt'
 
 
-def day_block_error(day):
-    return (f"V Excelu chybí blok pro den {day} (na řádku {get_day_start_row(day)} "
-            f"má být hlavička 'Produkt'). Ujistěte se, že Excel odpovídá tomuto měsíci.")
+def is_total_value(value):
+    """Konec denního bloku = text 'Celkem' ve sloupci A."""
+    return isinstance(value, str) and value.strip().lower() == 'celkem'
 
 
-def count_day_blocks(ws):
-    """Spočítá, kolik denních bloků (po sobě jdoucích od dne 1) list obsahuje."""
-    day = 0
-    while day < 31 and is_day_block(ws, day + 1):
-        day += 1
-    return day
+# Zakázky z pokladny se zapisují do volného řádku s tímto textem ve sloupci A.
+# Podle něj se nezobrazují v seznamu produktů pokladny (jsou jednorázové).
+CUSTOM_MARK = "Zakázka"
+
+
+def is_custom_value(value):
+    """Řádek se zakázkou = text 'Zakázka' ve sloupci A."""
+    return isinstance(value, str) and value.strip().lower() == CUSTOM_MARK.lower()
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+BLOCK_RULE = ("každý den začíná hlavičkou 'Produkt' ve sloupci B "
+              "a končí řádkem 'Celkem' ve sloupci A")
+
+
+def find_day_blocks(ws):
+    """
+    Najde denní bloky v listu. Den N je N-tá hlavička 'Produkt' (sloupec B) v pořadí
+    shora, blok končí prvním řádkem 'Celkem' (sloupec A) před další hlavičkou.
+    Dny tak můžou mít různý počet produktů (řádků).
+
+    Returns:
+        list: index 0 = den 1, každý prvek je dict
+            {"day", "header_row", "total_row", "error"}
+            error je None, nebo text, proč do bloku nelze zapisovat.
+    """
+    headers = []     # (číslo řádku, hodnota ve sloupci A)
+    total_rows = []
+    for row_num, (col_a, col_b) in enumerate(
+            ws.iter_rows(min_col=COL_NUMBER, max_col=COL_PRODUCT, values_only=True), start=1):
+        if is_header_value(col_b):
+            headers.append((row_num, col_a))
+        elif is_total_value(col_a):
+            total_rows.append(row_num)
+
+    blocks = []
+    for i, (header_row, col_a) in enumerate(headers):
+        day = i + 1
+        next_header = headers[i + 1][0] if i + 1 < len(headers) else None
+        total_row = next((r for r in total_rows
+                          if r > header_row and (next_header is None or r < next_header)), None)
+
+        error = None
+        if is_number(col_a) and col_a != day:
+            # Číslo dne ve sloupci A nesedí s pořadím - nějaký den chybí nebo přebývá
+            error = (f"Hlavička na řádku {header_row} je {day}. den v pořadí, ale ve sloupci A "
+                     f"má číslo {format_price(col_a)}. Nechybí, nebo nepřebývá před ní nějaký den?")
+        elif total_row is None:
+            where = f" před dalším dnem (řádek {next_header})" if next_header else ""
+            error = (f"Den {day} (hlavička na řádku {header_row}) nemá řádek 'Celkem' "
+                     f"ve sloupci A{where}. Podle něj aplikace pozná, kde den končí.")
+
+        blocks.append({"day": day, "header_row": header_row,
+                       "total_row": total_row, "error": error})
+    return blocks
+
+
+def get_day_block(ws, day):
+    """
+    Vrátí (blok, None) pro daný den, nebo (None, text chyby), když blok chybí
+    nebo do něj nejde bezpečně zapisovat.
+    """
+    blocks = find_day_blocks(ws)
+    if day > len(blocks):
+        return None, (f"V Excelu chybí den {day}: list '{WORKSHEET_NAME}' má jen {len(blocks)} "
+                      f"dní ({BLOCK_RULE}). Ujistěte se, že Excel odpovídá tomuto měsíci.")
+    block = blocks[day - 1]
+    if block['error']:
+        return None, block['error']
+    return block, None
+
+
+def product_rows(block):
+    """Čísla řádků s produkty daného dne (mezi hlavičkou a řádkem 'Celkem')."""
+    return range(block['header_row'] + 1, block['total_row'])
 
 
 def validate_excel_file(path):
@@ -121,7 +204,7 @@ def validate_excel_file(path):
         return "Soubor musí být ve formátu .xlsx nebo .xlsm"
 
     try:
-        wb = openpyxl.load_workbook(path, read_only=True)
+        wb = open_workbook(path, read_only=True)
         sheet_names = wb.sheetnames
         wb.close()
     except Exception as e:
@@ -138,19 +221,21 @@ def check_month_blocks(path, month):
     Ověří, že Excel má denní blok pro každý den daného měsíce.
     Vrací text chyby, nebo None, pokud je soubor v pořádku.
     """
-    # Načti z paměti - openpyxl jinak nechává soubor otevřený a Windows ho pak nesmaže
-    with open(path, 'rb') as f:
-        wb = openpyxl.load_workbook(io.BytesIO(f.read()), read_only=True)
+    wb = open_workbook(path)
     try:
-        blocks = count_day_blocks(wb[WORKSHEET_NAME])
+        blocks = find_day_blocks(wb[WORKSHEET_NAME])
     finally:
         wb.close()
 
     needed = days_in_month(month)
-    if blocks < needed:
-        return (f"Soubor má jen {blocks} denních bloků, ale {month_label(month)} má "
-                f"{needed} dní. Doplňte do listu '{WORKSHEET_NAME}' chybějící dny "
-                f"(každý den = {ROWS_PER_DAY} řádků s hlavičkou 'Produkt').")
+    # Nejdřív chyby v jednotlivých dnech - často vysvětlují i to, proč dny chybí
+    for block in blocks[:needed]:
+        if block['error']:
+            return block['error']
+
+    if len(blocks) < needed:
+        return (f"{month_label(month).capitalize()} má {needed} dní, ale list '{WORKSHEET_NAME}' "
+                f"jich obsahuje jen {len(blocks)} ({BLOCK_RULE}). Doplňte chybějící dny.")
     return None
 
 
@@ -276,36 +361,47 @@ def save_uploaded_excel(uploaded_file):
     return result
 
 
-def get_day_start_row(day):
+def load_products_from_excel(day=None):
     """
-    Vypočítá řádek, kde začíná blok pro daný den.
-    Den 1 -> řádek 1
-    Den 2 -> řádek 51
-    Den 3 -> řádek 101
-    atd.
-    """
-    return 1 + (day - 1) * ROWS_PER_DAY
+    Načte seznam produktů pro pokladnu z dnešního dne v Excelu, aby se v ní
+    objevily i položky přidané do Excelu v průběhu měsíce. Když dnešní den nejde
+    použít (chyba v bloku, Excel z jiného měsíce), vezme produkty z 1. dne.
 
+    Args:
+        day (int): den v měsíci (None = dnes)
 
-def load_products_from_excel():
+    Returns:
+        dict: {"products": [{"id", "name", "price"}], "day": den, ze kterého jsou}
     """
-    Načte seznam produktů z prvního dne v Excelu.
-    Vrací seznam produktů s cenami.
-    """
+    empty = {"products": [], "day": None}
     try:
         if not os.path.exists(EXCEL_FILE):
             print(f"VAROVÁNÍ: Excel soubor nenalezen: {EXCEL_FILE}")
-            return []
+            return empty
 
-        wb = openpyxl.load_workbook(EXCEL_FILE)
+        if day is None:
+            # Excel z jiného měsíce: dnešní číslo dne v něm nic neznamená
+            day = 1 if get_month_error() else datetime.now().day
+
+        wb = open_workbook(EXCEL_FILE)
         ws = wb[WORKSHEET_NAME]
 
-        products = []
-        day_start = get_day_start_row(1)
+        block, error = get_day_block(ws, day)
+        if error and day != 1:
+            print(f"VAROVÁNÍ: produkty nejde načíst ze dne {day} ({error}), beru 1. den")
+            day = 1
+            block, error = get_day_block(ws, day)
+        if error:
+            wb.close()
+            print(f"CHYBA při načítání produktů: {error}")
+            return empty
 
-        # Projdi všechny řádky prvního dne
-        for offset in range(PRODUCTS_START_OFFSET, ROWS_PER_DAY):
-            row_num = day_start + offset
+        products = []
+
+        # Projdi všechny řádky dne (mezi hlavičkou a 'Celkem'), zakázky vynech
+        for row_num in product_rows(block):
+            if is_custom_value(ws.cell(row=row_num, column=COL_NUMBER).value):
+                continue
             product_name = ws.cell(row=row_num, column=COL_PRODUCT).value
             price = ws.cell(row=row_num, column=COL_PRICE).value
 
@@ -317,53 +413,62 @@ def load_products_from_excel():
                     products.append({
                         'id': len(products) + 1,
                         'name': product_name,
-                        'price': float(price) if price else 0,
-                        'row_offset': offset  # Relativní pozice v bloku (pro rychlé hledání)
+                        'price': float(price) if price else 0
                     })
 
         wb.close()
-        print(f"Načteno {len(products)} produktů z Excelu")
-        return products
+        print(f"Načteno {len(products)} produktů z Excelu (den {day})")
+        return {"products": products, "day": day}
 
     except Exception as e:
         print(f"Chyba při načítání produktů: {str(e)}")
         import traceback
         traceback.print_exc()
-        return []
+        return empty
 
 
-def find_product_row_in_day(ws, day_start_row, product_name):
+def same_price(a, b):
+    """Porovná ceny bez ohledu na typ (int/float/text z Excelu)."""
+    try:
+        return abs(float(a) - float(b)) < 0.005
+    except (TypeError, ValueError):
+        return False
+
+
+def format_price(price):
+    """150.0 -> '150', 12.5 -> '12.5'"""
+    try:
+        return f"{float(price):g}"
+    except (TypeError, ValueError):
+        return str(price)
+
+
+def find_product_row_in_day(ws, block, product_name, price):
     """
-    Najde řádek pro daný produkt v konkrétním dni.
-    Vrací číslo řádku nebo None, pokud produkt nebyl nalezen.
+    Najde řádek pro daný produkt v konkrétním dni podle názvu A ceny.
+    Stejný název může být v Excelu víckrát s různou cenou (např. Náramek 500/600/750),
+    proto samotný název nestačí - kusy by se připsaly k prvnímu řádku s jinou cenou.
+    Vrací číslo řádku nebo None, pokud produkt s touto cenou nebyl nalezen.
     """
     product_name_normalized = product_name.strip().lower()
 
-    for offset in range(PRODUCTS_START_OFFSET, ROWS_PER_DAY):
-        row_num = day_start_row + offset
+    for row_num in product_rows(block):
         cell_product = ws.cell(row=row_num, column=COL_PRODUCT).value
 
-        if cell_product:
-            cell_product_normalized = str(cell_product).strip().lower()
-            if cell_product_normalized == product_name_normalized:
+        if cell_product and str(cell_product).strip().lower() == product_name_normalized:
+            if same_price(ws.cell(row=row_num, column=COL_PRICE).value, price):
                 return row_num
 
     return None
 
 
-def find_empty_row_in_day(ws, day_start_row):
+def find_empty_row_in_day(ws, block):
     """
     Najde první prázdný řádek v daném dni pro přidání vlastního produktu.
     Vrací číslo řádku nebo None, pokud není volný řádek.
     Hledá jen nad řádkem "Celkem", aby se nepřepsal součtový vzorec.
     """
-    for offset in range(PRODUCTS_START_OFFSET, ROWS_PER_DAY - 1):  # -1 aby zůstal poslední řádek prázdný
-        row_num = day_start_row + offset
-
-        cell_number = ws.cell(row=row_num, column=COL_NUMBER).value
-        if isinstance(cell_number, str) and cell_number.strip().lower() == 'celkem':
-            break
-
+    for row_num in product_rows(block):
         cell_product = ws.cell(row=row_num, column=COL_PRODUCT).value
         cell_price = ws.cell(row=row_num, column=COL_PRICE).value
 
@@ -371,6 +476,33 @@ def find_empty_row_in_day(ws, day_start_row):
             return row_num
 
     return None
+
+
+TOTAL_SUM_RE = re.compile(r'^=\s*SUM\(\s*\$?E\$?(\d+)\s*:\s*\$?E\$?(\d+)\s*\)\s*$', re.IGNORECASE)
+
+
+def ensure_total_covers_row(ws, block, row_num):
+    """
+    Zajistí, aby součet v řádku 'Celkem' (sloupec E) zahrnoval daný řádek.
+    Když se v Excelu vloží řádek přímo nad 'Celkem', Excel rozsah =SUM(E..:E..)
+    nerozšíří a zakázka zapsaná do takového řádku by se do součtu dne nepočítala.
+    Upravuje jen jednoduchý vzorec =SUM(Exx:Eyy), jiný jen zaloguje.
+    """
+    cell = ws.cell(row=block['total_row'], column=COL_TOTAL)
+    formula = cell.value
+    match = TOTAL_SUM_RE.match(formula) if isinstance(formula, str) else None
+    if not match:
+        print(f"  ! Součet v řádku 'Celkem' ({cell.coordinate}) není ve tvaru =SUM(E..:E..) "
+              f"({formula!r}), zkontrolujte, že zahrnuje řádek {row_num}")
+        return
+
+    start, end = sorted((int(match.group(1)), int(match.group(2))))
+    if start <= row_num <= end:
+        return
+
+    start, end = min(start, row_num), max(end, row_num)
+    cell.value = f"=SUM(E{start}:E{end})"
+    print(f"  ✓ Součet dne rozšířen: {formula} → {cell.value}")
 
 
 def add_order_to_excel(order_data):
@@ -406,7 +538,7 @@ def add_order_to_excel(order_data):
         auto_backup_if_needed()
 
         # Otevři Excel
-        wb = openpyxl.load_workbook(EXCEL_FILE)
+        wb = open_workbook(EXCEL_FILE)
         ws = wb[WORKSHEET_NAME]
 
         # Zjisti aktuální den v měsíci
@@ -417,16 +549,13 @@ def add_order_to_excel(order_data):
         print(f"Ukládám objednávku pro den {current_day}. {timestamp.month}. {timestamp.year}")
         print(f"{'='*60}")
 
-        # Najdi začátek bloku pro tento den
-        day_start_row = get_day_start_row(current_day)
-        print(f"Blok pro den {current_day} začíná na řádku {day_start_row}")
-
-        # KONTROLA: Ověř, že tento blok existuje v Excel souboru
-        if not is_day_block(ws, current_day):
-            error_msg = day_block_error(current_day)
+        # Najdi blok pro tento den (hlavička 'Produkt' ... řádek 'Celkem')
+        block, error_msg = get_day_block(ws, current_day)
+        if error_msg:
             print(f"CHYBA: {error_msg}")
             wb.close()
             return {"success": False, "error": error_msg}
+        print(f"Den {current_day}: řádky {block['header_row']}–{block['total_row']}")
 
         # Projdi všechny položky v objednávce
         for item in order_data['items']:
@@ -434,10 +563,10 @@ def add_order_to_excel(order_data):
             quantity = item['quantity']
             price = item['price']
 
-            print(f"\nZpracovávám: {product_name} (× {quantity})")
+            print(f"\nZpracovávám: {product_name} za {format_price(price)} Kč (× {quantity})")
 
-            # Najdi řádek s tímto produktem
-            product_row = find_product_row_in_day(ws, day_start_row, product_name)
+            # Najdi řádek s tímto produktem a cenou (jinak se přidá jako nový řádek)
+            product_row = find_product_row_in_day(ws, block, product_name, price)
 
             if product_row:
                 # Produkt nalezen - navýš množství
@@ -448,20 +577,24 @@ def add_order_to_excel(order_data):
 
             else:
                 # Produkt nenalezen - najdi prázdný řádek a přidej ho
-                empty_row = find_empty_row_in_day(ws, day_start_row)
+                empty_row = find_empty_row_in_day(ws, block)
 
                 if empty_row:
+                    # Označ jako zakázku, ať se neukazuje v seznamu produktů pokladny
+                    ws.cell(row=empty_row, column=COL_NUMBER, value=CUSTOM_MARK)
                     ws.cell(row=empty_row, column=COL_PRODUCT, value=product_name)
                     ws.cell(row=empty_row, column=COL_PRICE, value=price)
                     ws.cell(row=empty_row, column=COL_QUANTITY, value=quantity)
                     # Přidej vzorec pro celkovou cenu
                     ws.cell(row=empty_row, column=COL_TOTAL, value=f"=D{empty_row}*C{empty_row}")
                     print(f"  ✓ Nový produkt přidán na řádek {empty_row}")
+                    ensure_total_covers_row(ws, block, empty_row)
                 else:
                     # Neukládej nic, aby se objednávka nezapsala jen napůl
                     wb.close()
                     error_msg = (f"V Excelu pro den {current_day} už není volný řádek "
-                                f"pro zakázku '{product_name}'. Objednávka nebyla uložena.")
+                                 f"pro zakázku '{product_name}' (přidejte prázdný řádek nad "
+                                 f"'Celkem' na řádku {block['total_row']}). Objednávka nebyla uložena.")
                     print(f"  ✗ CHYBA: {error_msg}")
                     return {"success": False, "error": error_msg}
 
@@ -510,7 +643,7 @@ def storno_order_in_excel(order_data):
         # Automatická záloha (pokud dnes ještě nebyla)
         auto_backup_if_needed()
 
-        wb = openpyxl.load_workbook(EXCEL_FILE)
+        wb = open_workbook(EXCEL_FILE)
         ws = wb[WORKSHEET_NAME]
 
         timestamp = datetime.strptime(order_data['timestamp'], "%Y-%m-%d %H:%M:%S")
@@ -520,20 +653,19 @@ def storno_order_in_excel(order_data):
         print(f"STORNO pro den {current_day}. {timestamp.month}. {timestamp.year}")
         print(f"{'='*60}")
 
-        day_start_row = get_day_start_row(current_day)
-
-        if not is_day_block(ws, current_day):
-            error_msg = day_block_error(current_day)
+        block, error_msg = get_day_block(ws, current_day)
+        if error_msg:
             print(f"CHYBA: {error_msg}")
             wb.close()
             return {"success": False, "error": error_msg}
 
-        # Sečti množství podle názvu (stejný produkt může být v košíku víckrát)
+        # Sečti množství podle názvu a ceny (stejný produkt může být v košíku víckrát,
+        # stejný název s jinou cenou je jiný řádek v Excelu)
         totals = {}
         for item in order_data['items']:
-            key = item['name'].strip().lower()
+            key = (item['name'].strip().lower(), format_price(item['price']))
             if key not in totals:
-                totals[key] = {"name": item['name'].strip(), "quantity": 0}
+                totals[key] = {"name": item['name'].strip(), "price": item['price'], "quantity": 0}
             totals[key]["quantity"] += item['quantity']
 
         # 1. Ověř všechny položky dříve, než cokoliv změníš
@@ -541,16 +673,18 @@ def storno_order_in_excel(order_data):
         errors = []
         for entry in totals.values():
             product_name = entry["name"]
+            price = entry["price"]
             quantity = entry["quantity"]
+            label = f"'{product_name}' za {format_price(price)} Kč"
 
-            product_row = find_product_row_in_day(ws, day_start_row, product_name)
+            product_row = find_product_row_in_day(ws, block, product_name, price)
             if not product_row:
-                errors.append(f"'{product_name}' dnes v Excelu není")
+                errors.append(f"{label} dnes v Excelu není")
                 continue
 
             current_quantity = ws.cell(row=product_row, column=COL_QUANTITY).value or 0
             if current_quantity < quantity:
-                errors.append(f"'{product_name}': dnes prodáno jen {current_quantity} ks, nelze stornovat {quantity} ks")
+                errors.append(f"{label}: dnes prodáno jen {current_quantity} ks, nelze stornovat {quantity} ks")
                 continue
 
             changes.append((product_row, product_name, current_quantity, current_quantity - quantity))
@@ -590,14 +724,16 @@ def get_order_summary_for_day(day):
         if not os.path.exists(EXCEL_FILE):
             return {}
 
-        wb = openpyxl.load_workbook(EXCEL_FILE)
+        wb = open_workbook(EXCEL_FILE)
         ws = wb[WORKSHEET_NAME]
 
-        day_start_row = get_day_start_row(day)
+        block, error = get_day_block(ws, day)
+        if error:
+            wb.close()
+            return {}
         summary = {}
 
-        for offset in range(PRODUCTS_START_OFFSET, ROWS_PER_DAY):
-            row_num = day_start_row + offset
+        for row_num in product_rows(block):
             product_name = ws.cell(row=row_num, column=COL_PRODUCT).value
             quantity = ws.cell(row=row_num, column=COL_QUANTITY).value
 

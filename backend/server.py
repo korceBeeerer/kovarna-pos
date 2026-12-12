@@ -31,13 +31,14 @@ def serve_static(path):
 @app.route('/api/products', methods=['GET'])
 def get_products():
     """
-    Vrátí seznam produktů z Excel souboru
+    Vrátí seznam produktů z Excel souboru (z dnešního dne, záložně z 1. dne)
     """
     try:
-        products = load_products_from_excel()
+        result = load_products_from_excel()
         return jsonify({
             "success": True,
-            "products": products
+            "products": result["products"],
+            "day": result["day"]
         }), 200
     except Exception as e:
         print(f"Chyba při načítání produktů: {str(e)}")
