@@ -153,6 +153,33 @@ async function main() {
             assert((await cartLines(page)).length === 0, 'košík není prázdný');
         });
 
+        await test('hlášky: dlouhá je celá vidět, zůstane déle, schová se celá', async () => {
+            const long = 'Storno nelze provést: ' + "'Náramek' za 600 Kč: dnes prodáno jen 0 ks, nelze stornovat 1 ks; ".repeat(3);
+            await page.evaluate(m => showNotification(m, 'error'), long);
+            await sleep(400);
+            const box = await page.locator('#notification').boundingBox();
+            const vw = page.viewportSize().width;
+            assert(box.x >= 0 && box.x + box.width <= vw, `hláška přečnívá: x=${box.x}, šířka=${box.width}, okno=${vw}`);
+
+            await sleep(3200); // dřív by po 3 s zmizela
+            assert(await page.locator('#notification.show').count() === 1, 'chyba zmizela příliš brzy');
+
+            await page.click('#notification'); // kliknutím se zavře
+            await sleep(400);
+            assert(!(await page.locator('#notification').isVisible()), 'po kliknutí je pořád vidět');
+            const hidden = await page.locator('#notification').boundingBox();
+            assert(!hidden || hidden.x >= vw, `schovaná hláška trčí do obrazovky: x=${hidden && hidden.x}`);
+        });
+
+        await test('starý časovač neschová novou hlášku', async () => {
+            await page.evaluate(() => showNotification('První', 'success'));
+            await sleep(2000);
+            await page.evaluate(() => showNotification('Objednávka byla uložena!', 'success'));
+            await sleep(1500); // první hlášku by časovač schoval po 2,5 s
+            assert(await page.locator('#notification.show').count() === 1, 'nová hláška zmizela předčasně');
+            assert((await page.textContent('#notification')) === 'Objednávka byla uložena!', 'jiný text');
+        });
+
         await test('žádná potvrzovací okna', async () => {
             assert(dialogs.length === 0, `zobrazila se okna: ${dialogs.join(' | ')}`);
         });

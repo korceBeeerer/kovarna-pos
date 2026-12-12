@@ -658,18 +658,26 @@ main {
     position: fixed;
     top: 20px;
     right: 20px;
+    max-width: min(560px, calc(100vw - 40px));  /* dlouhý text se zalomí, nevyjede z obrazovky */
     padding: 15px 25px;
     border-radius: 8px;
     color: white;
     font-weight: 600;
-    transform: translateX(400px);
-    transition: transform 0.3s;
+    line-height: 1.4;
+    cursor: pointer;  /* kliknutím se zavře */
+    /* Schovaná hláška zajede celá za pravý okraj (i když je široká) a zneviditelní se */
+    transform: translateX(calc(100% + 40px));
+    opacity: 0;
+    visibility: hidden;
+    transition: transform 0.3s, opacity 0.3s, visibility 0.3s;
     z-index: 2000;
     box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
 }
 
 .notification.show {
     transform: translateX(0);
+    opacity: 1;
+    visibility: visible;
 }
 
 .notification.success {

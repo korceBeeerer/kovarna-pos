@@ -455,13 +455,27 @@ function addCustomOrder(event) {
 }
 
 // Zobrazení notifikace
+let notificationTimer = null;
+
 function showNotification(message, type = 'info') {
     notification.textContent = message;
     notification.className = `notification ${type} show`;
 
-    setTimeout(() => {
-        notification.classList.remove('show');
-    }, 3000);
+    // Časovač předchozí hlášky by jinak schoval tuhle předčasně
+    clearTimeout(notificationTimer);
+
+    // Delší hlášky zůstanou déle, ať se dají dočíst; chyby ještě déle.
+    // Kliknutím na hlášku se zavře hned.
+    const readingTime = message.length * 70;
+    const duration = type === 'error'
+        ? Math.min(Math.max(8000, 4000 + readingTime), 20000)
+        : Math.min(Math.max(2500, 1500 + readingTime), 8000);
+    notificationTimer = setTimeout(hideNotification, duration);
+}
+
+function hideNotification() {
+    clearTimeout(notificationTimer);
+    notification.classList.remove('show');
 }
 
 // Vytvoření zálohy Excelu
@@ -505,6 +519,7 @@ function setupEventListeners() {
     monthWarningBtn.addEventListener('click', openSettingsModal);
     closeSettings.addEventListener('click', closeSettingsModal);
     settingsForm.addEventListener('submit', saveSettings);
+    notification.addEventListener('click', hideNotification);
 
     // Zavření nastavení kliknutím mimo okno
     settingsModal.addEventListener('click', (e) => {
