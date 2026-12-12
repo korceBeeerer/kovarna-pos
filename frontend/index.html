@@ -22,7 +22,7 @@
                     <span class="backup-icon">💾</span>
                     <span class="backup-text">Zálohovat</span>
                 </button>
-                <button class="btn-backup" id="settingsBtn" title="Nastavení cesty k Excel souboru">
+                <button class="btn-backup" id="settingsBtn" title="Nahrání měsíčního Excelu">
                     <span class="backup-icon">⚙️</span>
                     <span class="backup-text">Nastavení</span>
                 </button>
@@ -134,18 +134,30 @@
                         ⬇ Stáhnout aktuální Excel
                     </a>
                 </div>
-                <p style="color: #6b7280; margin-bottom: 20px;">
-                    Vyberte Excel soubor s listem „Tržby“. Soubor se nahraje na server
-                    (do složky <code>data</code> v aplikaci) a objednávky se budou zapisovat do něj.
+                <p style="color: #6b7280; margin-bottom: 12px;">
+                    <strong>Nový Excel nahrávejte 1. den v měsíci</strong> – přiřadí se k měsíci,
+                    ve kterém ho nahrajete. Dosavadní Excel se automaticky uloží do archivu
+                    (<code>data/archiv</code>), např. <code>2026-11_trzby.xlsx</code>.
                 </p>
-                <p style="color: #6b7280; margin-bottom: 20px;">
-                    <strong>Nový Excel nahrávejte vždy 1. den v měsíci.</strong> Soubor musí mít
-                    blok pro každý den měsíce. Dosavadní Excel se při nahrání automaticky uloží
-                    do archivu (<code>data/archiv</code>) pod názvem s měsícem, např. <code>2026-10_Tržby.xlsx</code>.
+                <p style="color: #6b7280; margin-bottom: 12px;">
+                    Server soubor před použitím zkontroluje: list „Tržby“ musí obsahovat všechny dny
+                    měsíce a každý den začíná hlavičkou „Produkt“ (sloupec B) a končí řádkem „Celkem“
+                    (sloupec A). Počet produktů se může den ode dne lišit. Když kontrola neprojde,
+                    soubor se odmítne, dosavadní zůstane beze změny a hláška řekne, který den opravit.
+                </p>
+                <p style="color: #6b7280; margin-bottom: 12px;">
+                    Objednávky se zapisují do <strong>nahrané kopie</strong> ve složce <code>data</code>
+                    na PC se serverem, ne do souboru, který vyberete. Aktuální stav stáhnete tlačítkem výše.
+                </p>
+                <p style="color: #92400e; background: #fef3c7; padding: 10px 12px; border-radius: 8px; margin-bottom: 20px;">
+                    Úpravy během měsíce (nové produkty, prázdné řádky pro zakázky nad „Celkem“) dělejte
+                    přímo v souboru v <code>data</code>, když se neprodává, a Excel pak zavřete – pokladna
+                    změny načte do 5 minut. Soubor znovu nenahrávejte: prodeje uložené od jeho stažení
+                    by se přepsaly.
                 </p>
                 <form id="settingsForm">
                     <div class="form-group">
-                        <label for="excelFile">Nahrát nový Excel soubor:</label>
+                        <label for="excelFile">Nahrát Excel pro tento měsíc (.xlsx):</label>
                         <input type="file" id="excelFile" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" required>
                     </div>
                     <button type="submit" class="btn btn-primary" id="uploadExcelBtn">Nahrát a použít</button>
