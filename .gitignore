@@ -29,6 +29,10 @@ backup/
 Thumbs.db
 desktop.ini
 
+# Testy
+.pytest_cache/
+node_modules/
+
 # Logs
 *.log
 

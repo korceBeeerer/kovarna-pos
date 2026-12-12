@@ -1,0 +1,11 @@
+{
+  "name": "kovarna-pos-e2e",
+  "private": true,
+  "description": "E2E test frontendu pokladny v prohlížeči (Playwright, Edge)",
+  "scripts": {
+    "test": "node frontend.test.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.0"
+  }
+}
